@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""
+AI Notes - Local-first intelligent note system
+CLI tool for managing markdown notes with AI capabilities
+"""
+
+import argparse
+import os
+import sys
+import json
+from pathlib import Path
+from datetime import datetime
+
+NOTES_DIR = Path.home() / ".ai-notes"
+CONFIG_FILE = Path.home() / ".ai-notes" / "config.json"
+
+def init():
+    """Initialize AI Notes"""
+    NOTES_DIR.mkdir(parents=True, exist_ok=True)
+    tags_dir = NOTES_DIR / "tags"
+    tags_dir.mkdir(exist_ok=True)
+    index_file = NOTES_DIR / "index.json"
+    if not index_file.exists():
+        index_file.write_text("{}")
+    
+    # Create default config
+    if not CONFIG_FILE.exists():
+        config = {
+            "notes_dir": str(NOTES_DIR),
+            "default_tags": ["todo", "idea", "note", "project"],
+            "ai_enabled": False
+        }
+        CONFIG_FILE.write_text(json.dumps(config, indent=2))
+    
+    print(f"Initialized AI Notes at: {NOTES_DIR}")
+
+def create_note(title, content="", tags=None):
+    """Create a new note"""
+    NOTES_DIR.mkdir(parents=True, exist_ok=True)
+    
+    # Generate filename from title
+    filename = title.lower().replace(" ", "-") + ".md"
+    filepath = NOTES_DIR / filename
+    
+    # Add to index
+    index_file = NOTES_DIR / "index.json"
+    if not index_file.exists():
+        index_file.write_text("{}")
+    notes = json.loads(index_file.read_text())
+    
+    note_name = filename.replace(".md", "")
+    notes[note_name] = {
+        "tags": tags or [],
+        "created": datetime.now().strftime("%Y-%m-%d")
+    }
+    index_file.write_text(json.dumps(notes, indent=2))
+    
+    # Add timestamp
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    
+    # Build content
+    tag_str = ""
+    if tags:
+        tag_str = ", ".join(tags)
+    else:
+        tag_str = "untagged"
+    
+    content = f"""# {title}
+
+**Created**: {timestamp}
+**Tags**: {tag_str}
+
+---
+
+{content}
+
+---
+
+*AI Notes - Local-first intelligent notes*
+"""
+    
+    filepath.write_text(content)
+    print(f"Created note: {filepath.name}")
+    return filepath
+
+def list_notes(tag=None):
+    """List all notes, optionally filtered by tag"""
+    index_file = NOTES_DIR / "index.json"
+    if not index_file.exists():
+        print("No notes yet. Run 'init' first.")
+        return
+    
+    notes = json.loads(index_file.read_text())
+    
+    if not notes:
+        print("No notes found.")
+        return
+    
+    if tag:
+        notes = {k: v for k, v in notes.items() if tag in v.get("tags", [])}
+    
+    print(f"\n=== Notes ({len(notes)}) ===")
+    for name, info in notes.items():
+        tags = info.get("tags", [])
+        date = info.get("created", "unknown")
+        print(f"  • {name} [{', '.join(tags)}] - {date}")
+
+def search_notes(query):
+    """Search notes by content (simple text search)"""
+    NOTES_DIR.mkdir(parents=True, exist_ok=True)
+    
+    results = []
+    for md_file in NOTES_DIR.glob("*.md"):
+        content = md_file.read_text().lower()
+        if query.lower() in content:
+            results.append(md_file)
+    
+    if not results:
+        print(f"No results for: {query}")
+        return
+    
+    print(f"\n=== Search: '{query}' ({len(results)} results) ===")
+    for f in results:
+        print(f"  • {f.stem}")
+
+def tag_note(note_name, tags):
+    """Add tags to a note"""
+    index_file = NOTES_DIR / "index.json"
+    NOTES_DIR.mkdir(parents=True, exist_ok=True)
+    
+    if not index_file.exists():
+        index_file.write_text("{}")
+    
+    notes = json.loads(index_file.read_text())
+    
+    if note_name not in notes:
+        notes[note_name] = {"tags": [], "created": datetime.now().strftime("%Y-%m-%d")}
+    
+    if isinstance(tags, list):
+        notes[note_name]["tags"].extend(tags)
+        notes[note_name]["tags"] = list(set(notes[note_name]["tags"]))
+    else:
+        if tags not in notes[note_name]["tags"]:
+            notes[note_name]["tags"].append(tags)
+    
+    index_file.write_text(json.dumps(notes, indent=2))
+    print(f"Tagged {note_name}: {tags}")
+
+def delete_note(note_name):
+    """Delete a note"""
+    filepath = NOTES_DIR / f"{note_name}.md"
+    if filepath.exists():
+        filepath.unlink()
+        
+        # Remove from index
+        index_file = NOTES_DIR / "index.json"
+        if index_file.exists():
+            notes = json.loads(index_file.read_text())
+            notes.pop(note_name, None)
+            index_file.write_text(json.dumps(notes, indent=2))
+        
+        print(f"Deleted: {note_name}")
+    else:
+        print(f"Note not found: {note_name}")
+
+def stats():
+    """Show statistics"""
+    NOTES_DIR.mkdir(parents=True, exist_ok=True)
+    
+    notes = list(NOTES_DIR.glob("*.md"))
+    index_file = NOTES_DIR / "index.json"
+    tags = {}
+    
+    if index_file.exists():
+        data = json.loads(index_file.read_text())
+        for note, info in data.items():
+            for tag in info.get("tags", []):
+                tags[tag] = tags.get(tag, 0) + 1
+    
+    print(f"\n=== AI Notes Stats ===")
+    print(f"Total notes: {len(notes)}")
+    print(f"Tags: {len(tags)}")
+    if tags:
+        print("\nTop tags:")
+        for tag, count in sorted(tags.items(), key=lambda x: -x[1])[:5]:
+            print(f"  #{tag}: {count}")
+
+def main():
+    parser = argparse.ArgumentParser(description="AI Notes - Local-first intelligent notes")
+    subparsers = parser.add_subparsers(dest="command")
+    
+    # init
+    subparsers.add_parser("init", help="Initialize AI Notes")
+    
+    # create
+    create_parser = subparsers.add_parser("create", help="Create a new note")
+    create_parser.add_argument("title", help="Note title")
+    create_parser.add_argument("--content", "-c", default="", help="Note content")
+    create_parser.add_argument("--tags", "-t", nargs="+", help="Tags")
+    
+    # list
+    list_parser = subparsers.add_parser("list", help="List all notes")
+    list_parser.add_argument("--tag", help="Filter by tag")
+    
+    # search
+    search_parser = subparsers.add_parser("search", help="Search notes")
+    search_parser.add_argument("query", help="Search query")
+    
+    # tag
+    tag_parser = subparsers.add_parser("tag", help="Tag a note")
+    tag_parser.add_argument("note", help="Note name")
+    tag_parser.add_argument("tags", nargs="+", help="Tags to add")
+    
+    # delete
+    delete_parser = subparsers.add_parser("delete", help="Delete a note")
+    delete_parser.add_argument("note", help="Note name")
+    
+    # stats
+    subparsers.add_parser("stats", help="Show statistics")
+    
+    args = parser.parse_args()
+    
+    if args.command == "init":
+        init()
+    elif args.command == "create":
+        create_note(args.title, args.content, args.tags)
+    elif args.command == "list":
+        list_notes(args.tag)
+    elif args.command == "search":
+        search_notes(args.query)
+    elif args.command == "tag":
+        tag_note(args.note, args.tags)
+    elif args.command == "delete":
+        delete_note(args.note)
+    elif args.command == "stats":
+        stats()
+    else:
+        parser.print_help()
+
+if __name__ == "__main__":
+    main()
